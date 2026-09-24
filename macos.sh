@@ -98,10 +98,7 @@ fi
 
 # Make brew available for the current session
 eval "$("$BREW_BIN" shellenv)"
-
-# Reload shell config
-safe_source ~/.zshrc
-log_success "Shell configuration reloaded — Homebrew is now available"
+log_success "Homebrew is now available"
 
 # Install Oh My Zsh
 if [[ -d "${ZSH:-$HOME/.oh-my-zsh}" ]]; then
@@ -209,10 +206,9 @@ if ! grep -q 'load-nvmrc' ~/.zshrc; then
     log_success "Added NVM auto-use functionality to ~/.zshrc"
 fi
 
-# Load NVM for current session
+# Load NVM for current session (nvm.sh isn't safe to source with set -e)
 export NVM_DIR="$HOME/.nvm"
-[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
+safe_source "$NVM_DIR/nvm.sh"
 
 # Install latest LTS version of Node.js
 if type nvm &>/dev/null; then
@@ -328,6 +324,10 @@ done
 ### --- Install Apps via curl ---
 log_info "Installing applications with curl..."
 
+# The installers below add their bin directories to ~/.zshrc, which this script doesn't load,
+# so add them here to detect existing installs and report versions at the end
+export PATH="$HOME/.local/bin:$HOME/Library/pnpm/bin:$PATH"
+
 # Apps installed via their own curl-based installers (format: "command_name:install_command")
 # Common apps for both setups
 curl_apps=(
@@ -418,6 +418,9 @@ fi
 # Configure macOS Settings
 log_info "Configuring macOS settings..."
 
+# Quit System Settings so it doesn't overwrite the changes below
+osascript -e 'quit app "System Settings"' 2>/dev/null || true
+
 # Dock: Auto-hide
 defaults write com.apple.dock autohide -bool true
 defaults write com.apple.dock autohide-delay -float 0
@@ -431,7 +434,6 @@ defaults write com.apple.dock minimize-to-application -bool true
 log_success "Dock: Minimize windows into application icon"
 defaults write com.apple.dock mineffect -string "scale"
 log_success "Dock: Set minimize animation to scale effect"
-killall Dock
 
 defaults write -g AppleShowAllExtensions -bool true
 log_success "Finder: Show file extensions"
@@ -449,17 +451,9 @@ log_success "Finder: New windows open home folder"
 defaults write com.apple.finder _FXSortFoldersFirst -bool true
 defaults write com.apple.finder _FXSortFoldersFirstOnDesktop -bool true
 log_success "Finder: Keep folders on top in windows and desktop"
-defaults write com.apple.finder ShowRecents -bool false
-log_success "Finder: Removed Recents from sidebar"
-defaults write com.apple.sidebarlists systemitems -dict-add ShowHardDisks -bool false
-log_success "Finder: Removed Macintosh HD from sidebar"
-defaults write com.apple.sidebarlists systemitems -dict-add ShowServers -bool false
-defaults write com.apple.sidebarlists systemitems -dict-add ShowConnectedServers -bool false
-log_success "Finder: Removed Shared section from sidebar"
-defaults write com.apple.finder SidebarTrashSection -bool false
-log_success "Finder: Removed Trash from sidebar"
-
-killall Finder
+# Sidebar items (Recents, hard disks, Shared, Trash) are stored in sharedfilelist .sfl files
+# on modern macOS, not in defaults, so they have to be set manually
+log_warning "Finder: Hide Recents, hard disks, Shared and Trash manually in Finder > Settings > Sidebar"
 
 # Trackpad: Secondary click with bottom-right corner
 defaults write com.apple.AppleMultitouchTrackpad TrackpadCornerSecondaryClick -int 2
@@ -475,7 +469,10 @@ defaults write com.apple.dock showAppExposeGestureEnabled -bool true
 defaults write com.apple.AppleMultitouchTrackpad TrackpadThreeFingerVertSwipeGesture -int 2
 defaults write com.apple.driver.AppleBluetoothMultitouch.trackpad TrackpadThreeFingerVertSwipeGesture -int 2
 log_success "Trackpad: App Exposé enabled (swipe down with 3 fingers)"
-killall Dock
+
+# Restart Dock and Finder to apply changes (killall fails if the process isn't running)
+killall Dock 2>/dev/null || true
+killall Finder 2>/dev/null || true
 
 log_success "macOS settings configured"
 
