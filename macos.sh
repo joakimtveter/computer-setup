@@ -1,5 +1,6 @@
 #!/usr/bin/env zsh
-set -e  # Exit immediately if a command fails
+set -e           # Exit immediately if a command fails
+set -o pipefail  # Fail a pipeline if any command in it fails
 
 # Colors for better output
 RED=$'\033[0;31m'
@@ -70,36 +71,33 @@ if command_exists brew; then
     log_success "Homebrew is already installed at: $(which brew)"
 else
     log_info "Installing Homebrew..."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    if ! BREW_INSTALLER="$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
+        log_error "Failed to download the Homebrew installer"
+        exit 1
+    fi
+    /bin/bash -c "$BREW_INSTALLER"
     log_success "Homebrew installation complete."
 fi
 
-# Determine Homebrew path based on architecture
-if [[ -d "/opt/homebrew/bin" ]]; then
-    BREW_PATH="/opt/homebrew/bin"
-elif [[ -d "/usr/local/bin" ]]; then
-    BREW_PATH="/usr/local/bin"
+# Locate the brew binary (Apple Silicon: /opt/homebrew, Intel: /usr/local)
+if [[ -x "/opt/homebrew/bin/brew" ]]; then
+    BREW_BIN="/opt/homebrew/bin/brew"
+elif [[ -x "/usr/local/bin/brew" ]]; then
+    BREW_BIN="/usr/local/bin/brew"
 else
-    log_error "Could not find Homebrew installation path"
+    log_error "Could not find the brew executable"
     exit 1
 fi
 
-# Add Homebrew to PATH in shell config files
-for shell_config in ~/.zshrc ~/.bash_profile ~/.bashrc; do
-    # Only modify .zshrc by default, others only if they exist
-    if [[ "$shell_config" == ~/.zshrc ]] || [[ -f "$shell_config" ]]; then
-        if [[ -f "$shell_config" ]] && ! grep -q "$BREW_PATH" "$shell_config"; then
-            echo "export PATH=\"$BREW_PATH:\$PATH\"" >> "$shell_config"
-            log_success "Added Homebrew to PATH in $shell_config"
-        elif [[ "$shell_config" == ~/.zshrc ]] && [[ ! -f "$shell_config" ]]; then
-            echo "export PATH=\"$BREW_PATH:\$PATH\"" > "$shell_config"
-            log_success "Created $shell_config and added Homebrew to PATH"
-        fi
-    fi
-done
+# Add Homebrew to PATH in ~/.zprofile (the Oh My Zsh installer replaces ~/.zshrc, but leaves ~/.zprofile alone)
+BREW_SHELLENV="eval \"\$($BREW_BIN shellenv)\""
+if ! grep -qF "$BREW_SHELLENV" ~/.zprofile 2>/dev/null; then
+    echo "$BREW_SHELLENV" >> ~/.zprofile
+    log_success "Added Homebrew to PATH in ~/.zprofile"
+fi
 
 # Make brew available for the current session
-export PATH="$BREW_PATH:$PATH"
+eval "$("$BREW_BIN" shellenv)"
 
 # Reload shell config
 safe_source ~/.zshrc
@@ -110,15 +108,15 @@ if [[ -d "${ZSH:-$HOME/.oh-my-zsh}" ]]; then
     log_success "Oh My Zsh is already installed."
 else
     log_info "Installing Oh My Zsh..."
-    if [[ -f ~/.zshrc ]]; then
-        cp ~/.zshrc ~/.zshrc.backup."$(date +%Y%m%d_%H%M%S)"
-        log_info "Backed up existing .zshrc"
-    fi
-
+    # The installer backs up an existing ~/.zshrc to ~/.zshrc.pre-oh-my-zsh
     RUNZSH=no  # prevents the installer from launching a new zsh session
     CHSH=no    # prevents it from changing the default shell
     export RUNZSH CHSH
-    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
+    if ! OMZ_INSTALLER="$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"; then
+        log_error "Failed to download the Oh My Zsh installer"
+        exit 1
+    fi
+    sh -c "$OMZ_INSTALLER"
     sed -i '' 's/ZSH_THEME="robbyrussell"/ZSH_THEME="agnoster"/' ~/.zshrc
     log_success "Oh My Zsh installation complete."
 fi
@@ -135,12 +133,30 @@ for plugin in zsh-syntax-highlighting zsh-autosuggestions zsh-completions; do
     fi
 done
 
-# Update plugins=() line in .zshrc if not already updated
-if grep -q 'plugins=(git)' ~/.zshrc; then
-    sed -i '' 's/plugins=(git)/plugins=(git zsh-syntax-highlighting zsh-autosuggestions zsh-completions)/' ~/.zshrc
+# Update plugins=() line in .zshrc (also migrates the old, incorrect plugin list).
+# zsh-syntax-highlighting must be last; zsh-completions is loaded via fpath instead (see below).
+OLD_PLUGINS_PATTERN='^plugins=\(git( zsh-syntax-highlighting zsh-autosuggestions zsh-completions)?\)$'
+if grep -qE "$OLD_PLUGINS_PATTERN" ~/.zshrc; then
+    sed -i '' -E "s/$OLD_PLUGINS_PATTERN/plugins=(git zsh-autosuggestions zsh-syntax-highlighting)/" ~/.zshrc
     log_success "Configured OMZ plugins in ~/.zshrc"
 else
     log_success "OMZ plugins already configured in ~/.zshrc"
+fi
+
+# zsh-completions must be added to fpath before Oh My Zsh is sourced, not loaded as a plugin
+ZSH_COMPLETIONS_FPATH='fpath+=${ZSH_CUSTOM:-${ZSH:-~/.oh-my-zsh}/custom}/plugins/zsh-completions/src'
+if grep -qF "$ZSH_COMPLETIONS_FPATH" ~/.zshrc; then
+    log_success "zsh-completions already added to fpath in ~/.zshrc"
+else
+    sed -i '' "/^source .*oh-my-zsh\.sh/i\\
+$ZSH_COMPLETIONS_FPATH
+" ~/.zshrc
+    if grep -qF "$ZSH_COMPLETIONS_FPATH" ~/.zshrc; then
+        log_success "Added zsh-completions to fpath in ~/.zshrc"
+    else
+        log_warning "Could not find the Oh My Zsh source line in ~/.zshrc — add this before it manually:"
+        log_warning "  $ZSH_COMPLETIONS_FPATH"
+    fi
 fi
 
 # Install NVM + Node.js
@@ -148,17 +164,22 @@ if [[ -d "$HOME/.nvm" ]]; then
     log_success "NVM is already installed."
 else
     log_info "Installing NVM..."
-    # Install specific version for reproducibility
-    curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+    # Install specific version for reproducibility.
+    # PROFILE=/dev/null stops the installer from editing ~/.zshrc; the config is added below.
+    if ! curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh | PROFILE=/dev/null bash; then
+        log_error "Failed to install NVM"
+        exit 1
+    fi
     log_success "NVM installation complete."
-    
-    # Ensure NVM is loaded in shell config
-    NVM_CONFIG='# NVM Configuration
+fi
+
+# Ensure NVM is loaded in shell config
+NVM_LOADER='# NVM Configuration
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
+[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"'
 
-# Auto nvm use
+NVM_AUTO_USE='# Auto nvm use
 autoload -U add-zsh-hook
 load-nvmrc() {
   local nvmrc_path
@@ -178,11 +199,14 @@ load-nvmrc() {
 }
 add-zsh-hook chpwd load-nvmrc
 load-nvmrc'
-    
-    if ! grep -q 'NVM_DIR' ~/.zshrc; then
-        echo "$NVM_CONFIG" >> ~/.zshrc
-        log_success "Added NVM configuration and auto-use functionality to ~/.zshrc"
-    fi
+
+if ! grep -q 'NVM_DIR' ~/.zshrc; then
+    printf "\n%s\n" "$NVM_LOADER" >> ~/.zshrc
+    log_success "Added NVM configuration to ~/.zshrc"
+fi
+if ! grep -q 'load-nvmrc' ~/.zshrc; then
+    printf "\n%s\n" "$NVM_AUTO_USE" >> ~/.zshrc
+    log_success "Added NVM auto-use functionality to ~/.zshrc"
 fi
 
 # Load NVM for current session
@@ -242,12 +266,12 @@ if [[ "$IS_WORK" == true ]]; then
         "microsoft-outlook"
         "microsoft-powerpoint"
         "microsoft-teams"
+        "microsoft-word"
         "onedrive"
     )
 else
     # Personal-specific apps
     cask_apps+=(
-        "claude-code"
         "protonvpn"
         "proton-drive"
         "proton-mail"
@@ -271,7 +295,6 @@ done
 # Optional: Install some useful CLI tools
 log_info "Installing useful CLI tools..."
 cli_tools=(
-    "curl"
     "ffmpeg"
     "fzf"
     "git"
@@ -280,7 +303,6 @@ cli_tools=(
     "mas"
     "mpv"
     "neovim"
-    "pnpm"
     "python"
     "ripgrep"
     "tree"
@@ -290,8 +312,8 @@ cli_tools=(
 )
 
 for tool in "${cli_tools[@]}"; do
-    if brew list "$tool" &>/dev/null || command_exists "$tool"; then
-        log_success "$tool is already available"
+    if brew list "$tool" &>/dev/null; then
+        log_success "$tool is already installed"
     else
         log_info "Installing $tool..."
         if brew install "$tool"; then
@@ -303,38 +325,66 @@ for tool in "${cli_tools[@]}"; do
 done
 
 
+### --- Install Apps via curl ---
+log_info "Installing applications with curl..."
+
+# Apps installed via their own curl-based installers (format: "command_name:install_command")
+# Common apps for both setups
+curl_apps=(
+    "pnpm:curl -fsSL https://get.pnpm.io/install.sh | sh -"
+)
+
+if [[ "$IS_WORK" == true ]]; then
+    # Work-specific apps
+    curl_apps+=(
+    )
+else
+    # Personal-specific apps
+    curl_apps+=(
+        "claude:curl -fsSL https://claude.ai/install.sh | bash"
+    )
+fi
+
+for entry in "${curl_apps[@]}"; do
+    app_name="${entry%%:*}"
+    install_cmd="${entry#*:}"
+
+    if command_exists "$app_name"; then
+        log_success "$app_name is already available"
+    else
+        log_info "Installing $app_name..."
+        if eval "$install_cmd"; then
+            log_success "Successfully installed $app_name"
+        else
+            log_error "Failed to install $app_name"
+        fi
+    fi
+done
+
 # Install Mac App Store apps using mas
 if command_exists mas; then
     log_info "Installing Mac App Store applications..."
 
-    # Check if signed into Mac App Store
-    if mas account &>/dev/null; then
-        log_success "Signed into Mac App Store"
+    # Array of Mac App Store apps (format: "app_id:app_name")
+    mas_apps=(
+        "1596283165:rcmd"
+    )
 
-        # Array of Mac App Store apps (format: "app_id:app_name")
-        mas_apps=(
-            "1596283165:rcmd"
-        )
+    for entry in "${mas_apps[@]}"; do
+        app_id="${entry%%:*}"
+        app_name="${entry##*:}"
 
-        for entry in "${mas_apps[@]}"; do
-            app_id="${entry%%:*}"
-            app_name="${entry##*:}"
-
-            if mas list | grep -q "^$app_id"; then
-                log_success "$app_name is already installed"
+        if mas list | awk -v id="$app_id" '$1 == id { found = 1 } END { exit !found }'; then
+            log_success "$app_name is already installed"
+        else
+            log_info "Installing $app_name from Mac App Store..."
+            if mas install "$app_id"; then
+                log_success "Successfully installed $app_name"
             else
-                log_info "Installing $app_name from Mac App Store..."
-                if mas install "$app_id"; then
-                    log_success "Successfully installed $app_name"
-                else
-                    log_error "Failed to install $app_name"
-                fi
+                log_error "Failed to install $app_name — make sure you are signed in to the App Store"
             fi
-        done
-    else
-        log_warning "Not signed into Mac App Store — skipping App Store installations"
-        log_info "Sign in to the App Store..."
-    fi
+        fi
+    done
 else
     log_warning "mas not available — skipping Mac App Store installations"
 fi
@@ -441,3 +491,5 @@ command_exists node && echo "  Node.js: $(node -v)"
 command_exists npm && echo "  npm: $(npm -v)"
 command_exists git && echo "  Git: $(git --version)"
 command_exists claude && echo "  Claude Code: $(claude --version)"
+
+exit 0
