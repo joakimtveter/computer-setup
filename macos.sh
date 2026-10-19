@@ -239,7 +239,7 @@ cask_apps=(
     "docker-desktop"
     "espanso"
     "font-meslo-lg-nerd-font"
-    "ghostty"
+    # "ghostty"
     "google-chrome"
     "iterm2"
     "logi-options+"
@@ -250,6 +250,7 @@ cask_apps=(
     "rider"
     "spotify"
     "thaw"
+    "vorssaint"
     "vivaldi"
     "webstorm"
 )
