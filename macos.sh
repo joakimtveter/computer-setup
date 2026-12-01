@@ -240,10 +240,16 @@ if type nvm &>/dev/null; then
         log_success "Node.js $(node -v) is already installed (npm $(npm -v))"
     else
         log_info "Installing latest LTS version of Node.js with NVM..."
-        nvm install --lts --latest-npm
-        nvm alias default 'lts/*'
-        nvm use default
-        log_success "Installed Node.js $(node -v) and npm $(npm -v), set as default."
+        # nvm isn't safe to run with set -e (it uses non-zero exit codes for normal checks)
+        set +e
+        nvm install --lts --latest-npm && nvm alias default 'lts/*' && nvm use default
+        nvm_status=$?
+        set -e
+        if [[ $nvm_status -eq 0 ]]; then
+            log_success "Installed Node.js $(node -v) and npm $(npm -v), set as default."
+        else
+            log_error "Failed to install Node.js with NVM — run 'nvm install --lts' manually after setup"
+        fi
     fi
 else
     log_warning "NVM not found in current session — Node.js installation skipped."
