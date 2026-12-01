@@ -125,8 +125,11 @@ for plugin in zsh-syntax-highlighting zsh-autosuggestions zsh-completions; do
         log_success "zsh plugin already installed: $plugin"
     else
         log_info "Installing zsh plugin: $plugin..."
-        git clone "https://github.com/zsh-users/$plugin" "$ZSH_CUSTOM_DIR/plugins/$plugin"
-        log_success "Installed zsh plugin: $plugin"
+        if git clone --depth 1 "https://github.com/zsh-users/$plugin" "$ZSH_CUSTOM_DIR/plugins/$plugin"; then
+            log_success "Installed zsh plugin: $plugin"
+        else
+            log_error "Failed to install zsh plugin: $plugin"
+        fi
     fi
 done
 
