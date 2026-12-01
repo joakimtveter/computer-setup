@@ -103,10 +103,25 @@ safe_source() {
     fi
 }
 
+# Prints the brew binary's path (Apple Silicon: /opt/homebrew, Intel: /usr/local), or nothing if it isn't installed.
+# Checks the install locations rather than PATH: after a fresh install, brew is only on PATH in new login shells,
+# so a re-run from the same terminal would otherwise run the Homebrew installer again.
+find_brew() {
+    local candidate
+    for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+        if [[ -x "$candidate" ]]; then
+            print -r -- "$candidate"
+            return 0
+        fi
+    done
+    return 0
+}
+
 # Install Homebrew
 BREW_FRESH_INSTALL=false
-if command_exists brew; then
-    log_success "Homebrew is already installed at: $(which brew)"
+BREW_BIN="$(find_brew)"
+if [[ -n "$BREW_BIN" ]]; then
+    log_success "Homebrew is already installed at: $BREW_BIN"
 else
     log_info "Installing Homebrew..."
     if ! BREW_INSTALLER="$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
@@ -115,17 +130,12 @@ else
     fi
     /bin/bash -c "$BREW_INSTALLER"
     BREW_FRESH_INSTALL=true
+    BREW_BIN="$(find_brew)"
+    if [[ -z "$BREW_BIN" ]]; then
+        log_error "Could not find the brew executable after installing Homebrew"
+        exit 1
+    fi
     log_success "Homebrew installation complete."
-fi
-
-# Locate the brew binary (Apple Silicon: /opt/homebrew, Intel: /usr/local)
-if [[ -x "/opt/homebrew/bin/brew" ]]; then
-    BREW_BIN="/opt/homebrew/bin/brew"
-elif [[ -x "/usr/local/bin/brew" ]]; then
-    BREW_BIN="/usr/local/bin/brew"
-else
-    log_error "Could not find the brew executable"
-    exit 1
 fi
 
 # Add Homebrew to PATH in ~/.zprofile (the Oh My Zsh installer replaces ~/.zshrc, but leaves ~/.zprofile alone)
@@ -544,7 +554,8 @@ if command_exists mas; then
             log_success "$app_name is already installed"
         else
             log_info "Installing $app_name from Mac App Store..."
-            if mas install "$app_id"; then
+            # mas needs root to install apps (see 'mas help install'); sudo is kept alive above, so this doesn't prompt
+            if sudo mas install "$app_id"; then
                 log_success "Successfully installed $app_name"
             else
                 log_error "Failed to install $app_name — make sure you are signed in to the App Store"
