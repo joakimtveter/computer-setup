@@ -364,17 +364,39 @@ else
     )
 fi
 
+# Prints the .app bundles a cask installs, one per line, e.g. "Google Chrome.app"
+# (nothing for casks that use a .pkg or installer, like the Microsoft apps, or if brew info fails)
+cask_app_bundles() {
+    brew info --cask "$1" 2>/dev/null | sed -n 's/ (App)$//p' || true
+}
+
 # Install each cask app
 for app in "${cask_apps[@]}"; do
     if brew list --cask "$app" &>/dev/null; then
         log_success "$app is already installed"
-    else
-        log_info "Installing $app..."
-        if brew install --cask "$app"; then
-            log_success "Successfully installed $app"
-        else
-            log_error "Failed to install $app"
+        continue
+    fi
+
+    # An app installed outside Homebrew (by hand, or by IT on a work laptop) makes the install fail with
+    # "It seems there is already an App at ...", so skip it instead of reporting a failure on every run
+    existing_bundle=""
+    for bundle in ${(f)"$(cask_app_bundles "$app")"}; do
+        if [[ -n "$bundle" && -e "/Applications/$bundle" ]]; then
+            existing_bundle="$bundle"
+            break
         fi
+    done
+    if [[ -n "$existing_bundle" ]]; then
+        log_warning "$app is already in /Applications/$existing_bundle but wasn't installed with Homebrew — skipping"
+        log_warning "  Delete the app and run the script again if you want Homebrew to install and update it"
+        continue
+    fi
+
+    log_info "Installing $app..."
+    if brew install --cask "$app"; then
+        log_success "Successfully installed $app"
+    else
+        log_error "Failed to install $app"
     fi
 done
 
