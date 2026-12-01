@@ -53,6 +53,21 @@ else
 fi
 echo ""
 
+# Ask for the administrator password once and keep sudo alive until the script exits,
+# so Homebrew and cask installers don't stop mid-run to prompt for it
+log_info "Some installers need administrator rights — enter your password to continue."
+if ! sudo -v; then
+    log_error "Administrator rights are required to run this script."
+    exit 1
+fi
+while true; do
+    sudo -n true || exit
+    sleep 50
+    kill -0 "$$" || exit  # stop when the script is no longer running
+done 2>/dev/null &
+SUDO_KEEPALIVE_PID=$!
+trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null' EXIT
+
 command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
