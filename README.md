@@ -1,12 +1,36 @@
 # Computer setup
 
-Scripts to set up my computer
+Scripts to set up my computer.
 
-## MacOs Setup
+## macOS setup
 
-The script is designed for Apple Silicon Macs runing macOS 26 or later.
+`macos.sh` sets up an Apple Silicon Mac running macOS 26 or later. It asks whether the Mac is a personal or work laptop and which email to use for Git, then:
 
-1. Make script executable if not already `chmod +x macos.sh`
-2. Run script `zsh macos.sh` or `./macos.sh`
-3. Launch QLMarkdown once to complete its Quick Look setup
-4. Restart Mac
+- Installs Homebrew, Oh My Zsh (agnoster theme) and the zsh-autosuggestions, zsh-syntax-highlighting and zsh-completions plugins
+- Installs NVM and the latest Node.js LTS, and updates Node.js when a newer LTS is out
+- Installs apps and CLI tools with Homebrew; work and personal laptops get different apps
+- Installs pnpm, Claude Code (personal only) and the .NET 8, 10 and 11 SDKs with their own installers
+- Installs Mac App Store apps with `mas`
+- Configures Git, creates `~/Code` and sets Dock, Finder and trackpad preferences
+
+The script can be run again: steps that are already done are skipped, and Node.js and the .NET SDKs are updated to their latest versions. Any errors are listed again at the end of the run.
+
+### Before you start
+
+- Sign in to the App Store, so `mas` can install apps
+- Have your administrator password ready; the script asks for it once
+
+### Run the script
+
+```sh
+zsh macos.sh
+```
+
+Or make it executable with `chmod +x macos.sh` and run `./macos.sh`.
+
+### After the script
+
+1. Launch QLMarkdown once to complete its Quick Look setup
+2. In iTerm2, select **MesloLGS Nerd Font** in Settings > Profiles > Text > Font so the agnoster prompt displays correctly
+3. Hide Recents, hard disks, Shared and Trash in Finder > Settings > Sidebar
+4. Restart the Mac so all settings take effect
