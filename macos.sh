@@ -9,11 +9,12 @@ YELLOW=$'\033[1;33m'
 BLUE=$'\033[0;34m'
 NC=$'\033[0m' # No Color
 
-# Logging functions
+# Logging functions (errors are also collected and listed again in the summary at the end)
+FAILURES=()
 log_info()    { printf "%s\n" "${BLUE}ℹ️  $1${NC}"; }
 log_success() { printf "%s\n" "${GREEN}✅ $1${NC}"; }
 log_warning() { printf "%s\n" "${YELLOW}⚠️  $1${NC}"; }
-log_error()   { printf "%s\n" "${RED}❌ $1${NC}"; }
+log_error()   { printf "%s\n" "${RED}❌ $1${NC}"; FAILURES+=("$1"); }
 
 # Check if running on macOS 26 or newer
 if [[ "$(uname)" != "Darwin" ]]; then
@@ -37,20 +38,35 @@ read -r "SETUP_TYPE?Choose [1/2]: "
 echo ""
 
 IS_WORK=false
-
-printf "%s\n" "${BLUE}ℹ️  Please enter your email address (default: joakim@tveter.net):${NC}"
-read -r USER_EMAIL
-if [[ -z "$USER_EMAIL" ]]; then
-    USER_EMAIL="joakim@tveter.net"
-fi
-log_success "Email set to: $USER_EMAIL"
-
 if [[ "$SETUP_TYPE" == "2" ]]; then
     IS_WORK=true
     log_info "Setting up as a WORK laptop"
 else
     log_info "Setting up as a PERSONAL laptop"
 fi
+echo ""
+
+# Email for Git: personal laptops default to the personal address, work laptops must enter one
+if [[ "$IS_WORK" == true ]]; then
+    DEFAULT_EMAIL=""
+    EMAIL_PROMPT="Please enter your work email address:"
+else
+    DEFAULT_EMAIL="joakim@tveter.net"
+    EMAIL_PROMPT="Please enter your email address (default: $DEFAULT_EMAIL):"
+fi
+
+USER_EMAIL=""
+while [[ "$USER_EMAIL" != *@* ]]; do
+    printf "%s\n" "${BLUE}ℹ️  $EMAIL_PROMPT${NC}"
+    read -r USER_EMAIL
+    if [[ -z "$USER_EMAIL" ]]; then
+        USER_EMAIL="$DEFAULT_EMAIL"
+    fi
+    if [[ "$USER_EMAIL" != *@* ]]; then
+        log_warning "That doesn't look like an email address — please try again."
+    fi
+done
+log_success "Email set to: $USER_EMAIL"
 echo ""
 
 # Ask for the administrator password once and keep sudo alive until the script exits,
@@ -252,8 +268,7 @@ if type nvm &>/dev/null; then
         fi
     fi
 else
-    log_warning "NVM not found in current session — Node.js installation skipped."
-    log_info "You may need to restart your terminal and run: nvm install --lts"
+    log_error "NVM not found in current session — Node.js not installed. Restart your terminal and run: nvm install --lts"
 fi
 
 ### --- Install Apps via Homebrew ---
@@ -373,7 +388,7 @@ for tool in "${cli_tools[@]}"; do
         if brew install "$tool"; then
             log_success "Successfully installed $tool"
         else
-            log_warning "Failed to install $tool"
+            log_error "Failed to install $tool"
         fi
     fi
 done
@@ -577,10 +592,6 @@ killall Finder 2>/dev/null || true
 
 log_success "macOS settings configured"
 
-log_success "Setup complete! Your Mac is ready to go 🚀"
-log_info "Restart your terminal or run 'source ~/.zshrc' to ensure all changes take effect."
-log_warning "Some macOS settings (e.g. trackpad) require a logout or restart to take effect."
-
 # Display versions of installed tools
 echo ""
 log_info "Installed versions:"
@@ -591,4 +602,22 @@ command_exists git && echo "  Git: $(git --version)"
 command_exists dotnet && echo "  .NET SDKs: $(dotnet --list-sdks | awk '{print $1}' | paste -sd ',' - | sed 's/,/, /g')"
 command_exists claude && echo "  Claude Code: $(claude --version)"
 
+# Summary: repeat any errors here so they aren't lost in the scrollback
+echo ""
+if (( ${#FAILURES[@]} > 0 )); then
+    printf "%s\n" "${RED}❌ Setup finished with ${#FAILURES[@]} problem(s):${NC}"
+    for failure in "${FAILURES[@]}"; do
+        printf "%s\n" "${RED}   • $failure${NC}"
+    done
+    log_info "Fix these and run the script again — steps that already succeeded are skipped."
+else
+    log_success "Setup complete! Your Mac is ready to go 🚀"
+fi
+log_info "Restart your terminal or run 'source ~/.zshrc' to ensure all changes take effect."
+log_warning "Some macOS settings (e.g. trackpad) require a logout or restart to take effect."
+
+# Exit with 1 if anything failed, so callers can tell the run wasn't clean
+if (( ${#FAILURES[@]} > 0 )); then
+    exit 1
+fi
 exit 0
