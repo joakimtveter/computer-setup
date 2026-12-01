@@ -294,6 +294,31 @@ for app in "${cask_apps[@]}"; do
     fi
 done
 
+# Uninstall deprecated Quick Look plugins (.qlgenerator isn't loaded on macOS 15+, and the casks are disabled)
+deprecated_casks=(
+    "qlstephen"
+    "webpquicklook"
+)
+
+removed_ql_plugin=false
+for app in "${deprecated_casks[@]}"; do
+    if brew list --cask "$app" &>/dev/null; then
+        log_info "Uninstalling deprecated $app..."
+        if brew uninstall --cask "$app"; then
+            removed_ql_plugin=true
+            log_success "Uninstalled $app"
+        else
+            log_error "Failed to uninstall $app"
+        fi
+    fi
+done
+
+# Reset Quick Look so it stops referencing the removed plugins
+if [[ "$removed_ql_plugin" == true ]]; then
+    qlmanage -r &>/dev/null || true
+    log_success "Reset Quick Look"
+fi
+
 # Optional: Install some useful CLI tools
 log_info "Installing useful CLI tools..."
 cli_tools=(
