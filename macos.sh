@@ -374,6 +374,44 @@ for entry in "${curl_apps[@]}"; do
     fi
 done
 
+# Install .NET SDKs via Microsoft's dotnet-install script (into ~/.dotnet, side by side)
+DOTNET_DIR="$HOME/.dotnet"
+dotnet_channels=("8.0" "10.0" "11.0")
+missing_channels=()
+for channel in "${dotnet_channels[@]}"; do
+    installed_sdks=("$DOTNET_DIR"/sdk/${channel%.0}.*(N/))  # (N/) = directories only, empty if no match
+    if (( ${#installed_sdks[@]} > 0 )); then
+        log_success ".NET SDK $channel is already installed"
+    else
+        missing_channels+=("$channel")
+    fi
+done
+
+if (( ${#missing_channels[@]} > 0 )); then
+    if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
+        for channel in "${missing_channels[@]}"; do
+            log_info "Installing .NET SDK $channel..."
+            if bash -c "$DOTNET_INSTALLER" -- --channel "$channel" --install-dir "$DOTNET_DIR" --no-path; then
+                log_success "Successfully installed .NET SDK $channel"
+            else
+                log_error "Failed to install .NET SDK $channel"
+            fi
+        done
+    else
+        log_error "Failed to download the .NET install script"
+    fi
+fi
+
+DOTNET_CONFIG='# .NET Configuration
+export DOTNET_ROOT="$HOME/.dotnet"
+export PATH="$HOME/.dotnet:$HOME/.dotnet/tools:$PATH"'
+if ! grep -q 'DOTNET_ROOT' ~/.zshrc; then
+    printf "\n%s\n" "$DOTNET_CONFIG" >> ~/.zshrc
+    log_success "Added .NET configuration to ~/.zshrc"
+fi
+export DOTNET_ROOT="$DOTNET_DIR"
+export PATH="$DOTNET_DIR:$DOTNET_DIR/tools:$PATH"
+
 # Install Mac App Store apps using mas
 if command_exists mas; then
     log_info "Installing Mac App Store applications..."
@@ -500,6 +538,7 @@ command_exists brew && echo "  Homebrew: $(brew --version | head -n1)"
 command_exists node && echo "  Node.js: $(node -v)"
 command_exists npm && echo "  npm: $(npm -v)"
 command_exists git && echo "  Git: $(git --version)"
+command_exists dotnet && echo "  .NET SDKs: $(dotnet --list-sdks | awk '{print $1}' | paste -sd ',' - | sed 's/,/, /g')"
 command_exists claude && echo "  Claude Code: $(claude --version)"
 
 exit 0
