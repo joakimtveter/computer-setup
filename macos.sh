@@ -471,6 +471,15 @@ else
     log_error "Failed to download the .NET install script"
 fi
 
+# Warn about older SDKs left behind by updates (dotnet-install never removes them)
+for channel in "${dotnet_channels[@]}"; do
+    channel_sdks=("$DOTNET_DIR"/sdk/${channel%.0}.*(N/n:t))  # oldest to newest
+    if (( ${#channel_sdks[@]} > 1 )); then
+        log_warning ".NET $channel has ${#channel_sdks[@]} SDKs installed: ${(j:, :)channel_sdks}"
+        log_warning "  The older ones can be deleted from ~/.dotnet/sdk to free up space (keep ${channel_sdks[-1]})"
+    fi
+done
+
 DOTNET_CONFIG='# .NET Configuration
 export DOTNET_ROOT="$HOME/.dotnet"
 export PATH="$HOME/.dotnet:$HOME/.dotnet/tools:$PATH"'
