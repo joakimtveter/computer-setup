@@ -301,8 +301,8 @@ cask_apps=(
     "spotify"
     "syntax-highlight"
     "thaw"
-    "vorssaint"
     "vivaldi"
+    "vorssaint"
     "webstorm"
 )
 
@@ -544,6 +544,12 @@ if command_exists git; then
 
     git config --global user.email "$USER_EMAIL"
     log_success "Set global Git email to: $USER_EMAIL"
+
+    git config --global init.defaultBranch main
+    log_success "Set default branch for new repositories to: main"
+
+    git config --global push.autoSetupRemote true
+    log_success "Set first push of a new branch to set its upstream automatically"
 
     log_info "Git configuration complete:"
     log_info "  👤 Global name: Joakim Tveter"
