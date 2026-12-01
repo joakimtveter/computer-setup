@@ -151,11 +151,17 @@ done
 # Update plugins=() line in .zshrc (also migrates the old, incorrect plugin list).
 # zsh-syntax-highlighting must be last; zsh-completions is loaded via fpath instead (see below).
 OLD_PLUGINS_PATTERN='^plugins=\(git( zsh-syntax-highlighting zsh-autosuggestions zsh-completions)?\)$'
-if grep -qE "$OLD_PLUGINS_PATTERN" ~/.zshrc; then
+# Any single-line plugins=() that includes zsh-autosuggestions and ends with zsh-syntax-highlighting
+CONFIGURED_PLUGINS_PATTERN='^plugins=\((.* )?zsh-autosuggestions( .*)? zsh-syntax-highlighting\)$'
+if grep -qE "$CONFIGURED_PLUGINS_PATTERN" ~/.zshrc; then
+    log_success "OMZ plugins already configured in ~/.zshrc"
+elif grep -qE "$OLD_PLUGINS_PATTERN" ~/.zshrc; then
     sed -i '' -E "s/$OLD_PLUGINS_PATTERN/plugins=(git zsh-autosuggestions zsh-syntax-highlighting)/" ~/.zshrc
     log_success "Configured OMZ plugins in ~/.zshrc"
 else
-    log_success "OMZ plugins already configured in ~/.zshrc"
+    log_warning "Could not configure OMZ plugins automatically — update the plugins=() line in ~/.zshrc so it"
+    log_warning "includes zsh-autosuggestions and ends with zsh-syntax-highlighting, e.g.:"
+    log_warning "  plugins=(git zsh-autosuggestions zsh-syntax-highlighting)"
 fi
 
 # zsh-completions must be added to fpath before Oh My Zsh is sourced, not loaded as a plugin
