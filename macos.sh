@@ -246,6 +246,7 @@ cask_apps=(
     "notunes"
     "postman"
     "proton-pass"
+    "qlmarkdown"
     "raycast"
     "rider"
     "spotify"
@@ -301,8 +302,10 @@ cli_tools=(
     "mpv"
     "neovim"
     "python"
+    "qlstephen"
     "ripgrep"
     "tree"
+    "webpquicklook"
     "wget"
 #   "yt-dlp"
     "zoxide"
@@ -320,6 +323,15 @@ for tool in "${cli_tools[@]}"; do
         fi
     fi
 done
+
+# Remove quarantine from Quick Look plugins so macOS will load them
+if [[ -d ~/Library/QuickLook ]]; then
+    if xattr -d -r com.apple.quarantine ~/Library/QuickLook; then
+        log_success "Removed quarantine from Quick Look plugins"
+    else
+        log_warning "Failed to remove quarantine from Quick Look plugins"
+    fi
+fi
 
 
 ### --- Install Apps via curl ---
