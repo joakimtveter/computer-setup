@@ -98,6 +98,7 @@ safe_source() {
 }
 
 # Install Homebrew
+BREW_FRESH_INSTALL=false
 if command_exists brew; then
     log_success "Homebrew is already installed at: $(which brew)"
 else
@@ -107,6 +108,7 @@ else
         exit 1
     fi
     /bin/bash -c "$BREW_INSTALLER"
+    BREW_FRESH_INSTALL=true
     log_success "Homebrew installation complete."
 fi
 
@@ -274,8 +276,10 @@ fi
 ### --- Install Apps via Homebrew ---
 log_info "Installing applications with Homebrew..."
 
-# Update Homebrew first
-brew update || log_warning "Failed to update Homebrew"
+# Update Homebrew first (a fresh install is already up to date)
+if [[ "$BREW_FRESH_INSTALL" == false ]]; then
+    brew update || log_warning "Failed to update Homebrew"
+fi
 
 # Common apps for both setups
 cask_apps=(
@@ -505,6 +509,14 @@ else
     log_warning "mas not available — skipping Mac App Store installations"
 fi
 
+# Remove Homebrew's downloaded installers and old versions now that everything is installed
+log_info "Cleaning up Homebrew downloads..."
+if brew cleanup --prune=all; then
+    log_success "Cleaned up Homebrew downloads"
+else
+    log_warning "Failed to clean up Homebrew downloads"
+fi
+
 # Create development directory structure
 log_info "Creating development directory structure..."
 CODE_DIR="$HOME/Code"
@@ -615,6 +627,7 @@ else
 fi
 log_info "Restart your terminal or run 'source ~/.zshrc' to ensure all changes take effect."
 log_warning "Some macOS settings (e.g. trackpad) require a logout or restart to take effect."
+log_warning "iTerm2: select 'MesloLGS Nerd Font' in Settings > Profiles > Text > Font so the agnoster prompt displays correctly."
 
 # Exit with 1 if anything failed, so callers can tell the run wasn't clean
 if (( ${#FAILURES[@]} > 0 )); then
