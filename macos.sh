@@ -418,32 +418,38 @@ for entry in "${curl_apps[@]}"; do
     fi
 done
 
-# Install .NET SDKs via Microsoft's dotnet-install script (into ~/.dotnet, side by side)
+# Install or update .NET SDKs via Microsoft's dotnet-install script (into ~/.dotnet, side by side).
+# Running it for a channel installs that channel's latest patch, or does nothing if it's already there.
 DOTNET_DIR="$HOME/.dotnet"
 dotnet_channels=("8.0" "10.0" "11.0")
-missing_channels=()
-for channel in "${dotnet_channels[@]}"; do
-    installed_sdks=("$DOTNET_DIR"/sdk/${channel%.0}.*(N/))  # (N/) = directories only, empty if no match
-    if (( ${#installed_sdks[@]} > 0 )); then
-        log_success ".NET SDK $channel is already installed"
-    else
-        missing_channels+=("$channel")
-    fi
-done
 
-if (( ${#missing_channels[@]} > 0 )); then
-    if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
-        for channel in "${missing_channels[@]}"; do
-            log_info "Installing .NET SDK $channel..."
-            if bash -c "$DOTNET_INSTALLER" -- --channel "$channel" --install-dir "$DOTNET_DIR" --no-path; then
-                log_success "Successfully installed .NET SDK $channel"
+# Prints the newest installed SDK version for a channel, e.g. "10.0.104" (empty if none).
+# Glob qualifiers: N = empty if no match, / = directories, nOn = numeric sort descending, :t = folder name only
+latest_dotnet_sdk() {
+    local sdks=("$DOTNET_DIR"/sdk/${1%.0}.*(N/nOn:t))
+    print -r -- "${sdks[1]}"
+}
+
+if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
+    for channel in "${dotnet_channels[@]}"; do
+        log_info "Checking .NET SDK $channel for updates..."
+        before="$(latest_dotnet_sdk "$channel")"
+        # stdout is silenced (progress chatter); errors still go to stderr
+        if bash -c "$DOTNET_INSTALLER" -- --channel "$channel" --install-dir "$DOTNET_DIR" --no-path >/dev/null; then
+            after="$(latest_dotnet_sdk "$channel")"
+            if [[ -z "$before" ]]; then
+                log_success "Installed .NET SDK $after"
+            elif [[ "$before" != "$after" ]]; then
+                log_success "Updated .NET SDK $channel: $before → $after"
             else
-                log_error "Failed to install .NET SDK $channel"
+                log_success ".NET SDK $after is up to date"
             fi
-        done
-    else
-        log_error "Failed to download the .NET install script"
-    fi
+        else
+            log_error "Failed to install or update .NET SDK $channel"
+        fi
+    done
+else
+    log_error "Failed to download the .NET install script"
 fi
 
 DOTNET_CONFIG='# .NET Configuration
