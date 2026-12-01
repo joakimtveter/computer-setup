@@ -34,7 +34,13 @@ echo ""
 printf "%s\n" "${BLUE}ℹ️  Is this a work or personal laptop?${NC}"
 echo "  1) Personal"
 echo "  2) Work"
-read -r "SETUP_TYPE?Choose [1/2]: "
+SETUP_TYPE=""
+while [[ "$SETUP_TYPE" != [12] ]]; do
+    read -r "SETUP_TYPE?Choose [1/2]: "
+    if [[ "$SETUP_TYPE" != [12] ]]; then
+        log_warning "Please enter 1 for Personal or 2 for Work."
+    fi
+done
 echo ""
 
 IS_WORK=false
@@ -252,21 +258,43 @@ fi
 export NVM_DIR="$HOME/.nvm"
 safe_source "$NVM_DIR/nvm.sh"
 
-# Install latest LTS version of Node.js
+# Install the latest LTS version of Node.js, or update to it when a newer LTS is out.
+# nvm isn't safe to run with set -e (it uses non-zero exit codes for normal checks).
 if type nvm &>/dev/null; then
-    if command_exists node && nvm version default &>/dev/null; then
-        log_success "Node.js $(node -v) is already installed (npm $(npm -v))"
+    set +e
+    # Use the version nvm.sh activated above, not 'nvm version default': the remote lookup
+    # points the lts/* alias at the newest LTS, so default reads N/A until that is installed
+    current_node="$(nvm current)"              # a version, or "none"/"system"
+    latest_lts="$(nvm version-remote --lts)"   # e.g. v26.14.0, or N/A if nodejs.org can't be reached
+    set -e
+
+    if [[ "$latest_lts" != v* ]]; then
+        if [[ "$current_node" == v* ]]; then
+            log_warning "Couldn't check for a newer Node.js LTS — keeping Node.js $current_node"
+        else
+            log_error "Couldn't look up the latest Node.js LTS — run 'nvm install --lts' manually after setup"
+        fi
+    elif [[ "$current_node" == "$latest_lts" ]]; then
+        log_success "Node.js $current_node is up to date"
     else
-        log_info "Installing latest LTS version of Node.js with NVM..."
-        # nvm isn't safe to run with set -e (it uses non-zero exit codes for normal checks)
+        reinstall_args=()
+        if [[ "$current_node" == v* ]]; then
+            log_info "Updating Node.js $current_node → $latest_lts with NVM (global npm packages are carried over)..."
+            reinstall_args=(--reinstall-packages-from="$current_node")
+        else
+            log_info "Installing Node.js $latest_lts with NVM..."
+        fi
         set +e
-        nvm install --lts --latest-npm && nvm alias default 'lts/*' && nvm use default
+        nvm install --lts --latest-npm "${reinstall_args[@]}" && nvm alias default 'lts/*' && nvm use default
         nvm_status=$?
         set -e
-        if [[ $nvm_status -eq 0 ]]; then
-            log_success "Installed Node.js $(node -v) and npm $(npm -v), set as default."
+        if [[ $nvm_status -ne 0 ]]; then
+            log_error "Failed to install Node.js $latest_lts with NVM — run 'nvm install --lts' manually after setup"
+        elif [[ "$current_node" == v* ]]; then
+            log_success "Updated Node.js $current_node → $(node -v) (npm $(npm -v)), set as default"
+            log_warning "Node.js $current_node is still installed — remove it with 'nvm uninstall $current_node' if you no longer need it"
         else
-            log_error "Failed to install Node.js with NVM — run 'nvm install --lts' manually after setup"
+            log_success "Installed Node.js $(node -v) and npm $(npm -v), set as default"
         fi
     fi
 else
@@ -442,11 +470,20 @@ done
 DOTNET_DIR="$HOME/.dotnet"
 dotnet_channels=("8.0" "10.0" "11.0")
 
-# Prints the newest installed SDK version for a channel, e.g. "10.0.104" (empty if none).
-# Glob qualifiers: N = empty if no match, / = directories, nOn = numeric sort descending, :t = folder name only
+# Lists a channel's installed SDK versions, oldest to newest, e.g. "10.0.103 10.0.104".
+# Previews and RCs (e.g. 11.0.100-rc.2.25502.107) are listed before the releases: a numeric sort
+# alone puts them after 11.0.100, so they would be taken for the newest version.
+# Glob: <-> = any number, N = empty if no match, / = directories, n = numeric sort, :t = folder name only
+installed_dotnet_sdks() {
+    local prereleases=("$DOTNET_DIR"/sdk/${1%.0}.<->.<->-*(N/n:t))
+    local releases=("$DOTNET_DIR"/sdk/${1%.0}.<->.<->(N/n:t))
+    print -r -- $prereleases $releases
+}
+
+# Prints the newest installed SDK version for a channel, e.g. "10.0.104" (empty if none)
 latest_dotnet_sdk() {
-    local sdks=("$DOTNET_DIR"/sdk/${1%.0}.*(N/nOn:t))
-    print -r -- "${sdks[1]}"
+    local sdks=($(installed_dotnet_sdks "$1"))
+    print -r -- "${sdks[-1]}"
 }
 
 if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
@@ -473,7 +510,7 @@ fi
 
 # Warn about older SDKs left behind by updates (dotnet-install never removes them)
 for channel in "${dotnet_channels[@]}"; do
-    channel_sdks=("$DOTNET_DIR"/sdk/${channel%.0}.*(N/n:t))  # oldest to newest
+    channel_sdks=($(installed_dotnet_sdks "$channel"))  # oldest to newest
     if (( ${#channel_sdks[@]} > 1 )); then
         log_warning ".NET $channel has ${#channel_sdks[@]} SDKs installed: ${(j:, :)channel_sdks}"
         log_warning "  The older ones can be deleted from ~/.dotnet/sdk to free up space (keep ${channel_sdks[-1]})"
