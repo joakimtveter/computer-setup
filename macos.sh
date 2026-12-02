@@ -388,6 +388,9 @@ fi
 ### --- Install Apps via Homebrew ---
 log_info "Installing applications with Homebrew..."
 
+# Homebrew 7 asks for confirmation before installing or upgrading by default, which would stop the script
+export HOMEBREW_NO_ASK=1
+
 # Update Homebrew first (a fresh install is already up to date)
 if [[ "$BREW_FRESH_INSTALL" == false ]]; then
     brew update || log_warning "Failed to update Homebrew"
@@ -413,7 +416,7 @@ cask_apps=(
     "spotify"
     "syntax-highlight"
     "thaw"
-    "vivaldi"
+    # "vivaldi"
     "vorssaint"
     "webstorm"
 )
@@ -650,12 +653,34 @@ latest_dotnet_sdk() {
     print -r -- "${sdks[-1]}"
 }
 
+# Picks the reason out of what dotnet-install wrote to stderr: its last "Error:" line without the
+# "dotnet_install: Error: " prefix, or else its last line (e.g. a curl error). Empty if it wrote nothing.
+dotnet_install_error() {
+    local line last_line="" last_error=""
+    for line in "${(@f)1}"; do
+        [[ -n "$line" ]] || continue
+        last_line="$line"
+        if [[ "$line" == *"Error: "* ]]; then
+            last_error="${line#*Error: }"
+        fi
+    done
+    print -r -- "${last_error:-$last_line}"
+}
+
 if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
     for channel in "${dotnet_channels[@]}"; do
         log_info "Checking .NET SDK $channel for updates..."
         before="$(latest_dotnet_sdk "$channel")"
-        # stdout is silenced (progress chatter); errors still go to stderr
-        if bash -c "$DOTNET_INSTALLER" -- --channel "$channel" --install-dir "$DOTNET_DIR" --no-path >/dev/null; then
+        # stdout is silenced (progress chatter). stderr (errors) is captured, so the summary can say why
+        # it failed, and then shown as usual. The word after the script becomes its $0, which it passes
+        # to basename: it must be a name (not "--", which makes basename fail and the installer exit).
+        installer_failed=false
+        installer_errors="$(bash -c "$DOTNET_INSTALLER" dotnet-install.sh --channel "$channel" --install-dir "$DOTNET_DIR" --no-path 2>&1 >/dev/null)" \
+            || installer_failed=true
+        if [[ -n "$installer_errors" ]]; then
+            print -r -- "$installer_errors" >&2
+        fi
+        if ! $installer_failed; then
             after="$(latest_dotnet_sdk "$channel")"
             if [[ -z "$before" ]]; then
                 log_success "Installed .NET SDK $after"
@@ -665,9 +690,24 @@ if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
                 log_success ".NET SDK $after is up to date"
             fi
         else
-            log_error "Failed to install or update .NET SDK $channel"
+            reason="$(dotnet_install_error "$installer_errors")"
+            log_error "Failed to install or update .NET SDK $channel${reason:+: $reason}"
         fi
     done
+
+    # dotnet-install updates the dotnet launcher with a plain cp, which rewrites the file in place.
+    # macOS caches a binary's code signature by file (inode), so once the old launcher has run, the
+    # kernel kills every launch of the new contents (exit 137). Replacing it with a fresh copy via
+    # mv gives it a new inode, which macOS checks from scratch. Done every run, so it also repairs
+    # a launcher broken by an earlier update.
+    if [[ -f "$DOTNET_DIR/dotnet" ]]; then
+        if cp -p "$DOTNET_DIR/dotnet" "$DOTNET_DIR/dotnet.new" && mv -f "$DOTNET_DIR/dotnet.new" "$DOTNET_DIR/dotnet"; then
+            log_success "Refreshed the dotnet launcher so macOS accepts its signature"
+        else
+            rm -f "$DOTNET_DIR/dotnet.new"
+            log_error "Failed to refresh the dotnet launcher — if dotnet is killed at launch, reinstall it"
+        fi
+    fi
 else
     log_error "Failed to download the .NET install script"
 fi
