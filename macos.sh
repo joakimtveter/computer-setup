@@ -88,7 +88,17 @@ while true; do
     kill -0 "$$" || exit  # stop when the script is no longer running
 done 2>/dev/null &
 SUDO_KEEPALIVE_PID=$!
-trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null' EXIT
+
+# When the script exits, stop the sudo keep-alive. If a command failed and set -e stopped the script
+# before the summary at the end, say so, since that summary of problems isn't printed then.
+on_exit() {
+    local exit_code=$?
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    if (( exit_code != 0 )) && [[ "$REACHED_SUMMARY" != true ]]; then
+        printf "%s\n" "${RED}❌ Setup stopped early because of the error above — fix it and run the script again; steps that already succeeded are skipped.${NC}"
+    fi
+}
+trap on_exit EXIT
 
 command_exists() {
     command -v "$1" >/dev/null 2>&1
@@ -167,14 +177,22 @@ else
     log_success "Oh My Zsh installation complete."
 fi
 
-# Install zsh plugins via OMZ custom dir (idempotent — runs on every invocation)
-ZSH_CUSTOM_DIR="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}"
+# Install zsh plugins in the OMZ custom dir, or update them if they're already there
+# (Oh My Zsh's own updates don't cover custom plugins)
+ZSH_CUSTOM_DIR="${ZSH_CUSTOM:-${ZSH:-$HOME/.oh-my-zsh}/custom}"
 for plugin in zsh-syntax-highlighting zsh-autosuggestions zsh-completions; do
-    if [[ -d "$ZSH_CUSTOM_DIR/plugins/$plugin" ]]; then
-        log_success "zsh plugin already installed: $plugin"
+    plugin_dir="$ZSH_CUSTOM_DIR/plugins/$plugin"
+    if [[ -d "$plugin_dir/.git" ]]; then
+        if git -C "$plugin_dir" pull --ff-only --quiet; then
+            log_success "zsh plugin up to date: $plugin"
+        else
+            log_error "Failed to update zsh plugin: $plugin"
+        fi
+    elif [[ -d "$plugin_dir" ]]; then
+        log_success "zsh plugin already installed (not a Git clone, so it isn't updated): $plugin"
     else
         log_info "Installing zsh plugin: $plugin..."
-        if git clone --depth 1 "https://github.com/zsh-users/$plugin" "$ZSH_CUSTOM_DIR/plugins/$plugin"; then
+        if git clone --depth 1 "https://github.com/zsh-users/$plugin" "$plugin_dir"; then
             log_success "Installed zsh plugin: $plugin"
         else
             log_error "Failed to install zsh plugin: $plugin"
@@ -215,17 +233,44 @@ $ZSH_COMPLETIONS_FPATH
 fi
 
 # Install NVM + Node.js
-if [[ -d "$HOME/.nvm" ]]; then
-    log_success "NVM is already installed."
+NVM_VERSION="0.41.0"  # pinned for reproducibility; running the script again updates older installs to it
+
+# Prints the installed NVM version, e.g. "0.40.8", or nothing if NVM isn't installed.
+# Loads nvm.sh in a subshell with --no-use, so it doesn't switch Node.js versions.
+installed_nvm_version() {
+    [[ -s "$HOME/.nvm/nvm.sh" ]] || return 0
+    (
+        set +e  # nvm.sh isn't safe to source with set -e
+        export NVM_DIR="$HOME/.nvm"
+        source "$NVM_DIR/nvm.sh" --no-use >/dev/null 2>&1
+        nvm --version 2>/dev/null
+    ) || true
+}
+
+autoload -Uz is-at-least
+current_nvm="$(installed_nvm_version)"
+if [[ -n "$current_nvm" ]] && is-at-least "$NVM_VERSION" "$current_nvm"; then
+    log_success "NVM $current_nvm is already installed."
 else
-    log_info "Installing NVM..."
-    # Install specific version for reproducibility.
+    if [[ -n "$current_nvm" ]]; then
+        log_info "Updating NVM $current_nvm → $NVM_VERSION..."
+    else
+        log_info "Installing NVM $NVM_VERSION..."
+    fi
     # PROFILE=/dev/null stops the installer from editing ~/.zshrc; the config is added below.
-    if ! curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh | PROFILE=/dev/null bash; then
+    # Run on an existing ~/.nvm, the installer updates it in place.
+    if curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/v$NVM_VERSION/install.sh" | PROFILE=/dev/null bash; then
+        if [[ -n "$current_nvm" ]]; then
+            log_success "Updated NVM $current_nvm → $NVM_VERSION"
+        else
+            log_success "Installed NVM $NVM_VERSION"
+        fi
+    elif [[ -n "$current_nvm" ]]; then
+        log_error "Failed to update NVM to $NVM_VERSION — keeping NVM $current_nvm"
+    else
         log_error "Failed to install NVM"
         exit 1
     fi
-    log_success "NVM installation complete."
 fi
 
 # Ensure NVM is loaded in shell config
@@ -365,9 +410,14 @@ else
 fi
 
 # Prints the .app bundles a cask installs, one per line, e.g. "Google Chrome.app"
-# (nothing for casks that use a .pkg or installer, like the Microsoft apps, or if brew info fails)
+# (nothing for casks that use a .pkg or installer, like the Microsoft apps, or if brew info fails).
+# Reads brew's JSON output, because its text output changes between Homebrew versions, with the jq
+# that comes with macOS (Homebrew's jq is installed further down). Apps a cask renames with
+# target: are printed under their installed name.
 cask_app_bundles() {
-    brew info --cask "$1" 2>/dev/null | sed -n 's/ (App)$//p' || true
+    brew info --json=v2 --cask "$1" 2>/dev/null \
+        | /usr/bin/jq -r '.casks[].artifacts[] | .app? // empty | (.[1].target? // .[0])' 2>/dev/null \
+        || true
 }
 
 # Install each cask app
@@ -502,10 +552,12 @@ done
 DOTNET_DIR="$HOME/.dotnet"
 dotnet_channels=("8.0" "10.0" "11.0")
 
-# Sorts version numbers numerically by their dot-separated parts, printing one per line
+# Sorts SDK versions oldest to newest, printing one per line. Releases (10.0.104) sort by their numbers.
+# Previews and RCs (11.0.100-rc.2.25502.107) sort by their build number (25502.107), not the preview/RC
+# number, which starts again at 1 for RCs: rc.1 is newer than preview.7.
 sort_versions() {
     (( $# )) || return 0
-    printf '%s\n' "$@" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n
+    printf '%s\n' "$@" | sort -t. -k1,1n -k2,2n -k3,3n -k5,5n -k6,6n
 }
 
 # Lists a channel's installed SDK versions, oldest to newest, one per line, e.g. "10.0.103" then "10.0.104".
@@ -574,6 +626,18 @@ fi
 export DOTNET_ROOT="$DOTNET_DIR"
 export PATH="$DOTNET_DIR:$DOTNET_DIR/tools:$PATH"
 
+# Set up zoxide (the 'z' command) in the shell. This is the last change to ~/.zshrc because
+# zoxide wants to be initialized at the end of the file. The check stops new shells from
+# printing an error if zoxide isn't installed, and returns 0 so agnoster doesn't show ✘.
+ZOXIDE_CONFIG='# zoxide (keep this at the end of the file)
+if command -v zoxide >/dev/null; then
+  eval "$(zoxide init zsh)"
+fi'
+if ! grep -q 'zoxide init' ~/.zshrc; then
+    printf "\n%s\n" "$ZOXIDE_CONFIG" >> ~/.zshrc
+    log_success "Added zoxide to ~/.zshrc"
+fi
+
 # Install Mac App Store apps using mas
 if command_exists mas; then
     log_info "Installing Mac App Store applications..."
@@ -601,6 +665,16 @@ if command_exists mas; then
     done
 else
     log_warning "mas not available — skipping Mac App Store installations"
+fi
+
+# Upgrade everything installed with Homebrew, including packages this script didn't install.
+# Newer Homebrew versions also upgrade apps that update themselves (like Chrome);
+# HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS leaves those to their own updaters.
+log_info "Upgrading Homebrew packages..."
+if HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1 brew upgrade; then
+    log_success "Homebrew packages are up to date"
+else
+    log_error "Failed to upgrade some Homebrew packages — run 'brew upgrade' to see which"
 fi
 
 # Remove Homebrew's downloaded installers and old versions now that everything is installed
@@ -635,6 +709,22 @@ if command_exists git; then
 
     git config --global push.autoSetupRemote true
     log_success "Set first push of a new branch to set its upstream automatically"
+
+    # Ignore Finder's .DS_Store files in every repository. Git reads ~/.config/git/ignore
+    # automatically, unless core.excludesFile points to another file.
+    GIT_IGNORE_FILE="$(git config --global --type=path --get core.excludesFile || true)"
+    GIT_IGNORE_FILE="${GIT_IGNORE_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore}"
+    if grep -qxF '.DS_Store' "$GIT_IGNORE_FILE" 2>/dev/null; then
+        log_success ".DS_Store is already ignored in all Git repositories"
+    else
+        mkdir -p "${GIT_IGNORE_FILE:h}"
+        # Start on a new line if the file doesn't end with one
+        if [[ -s "$GIT_IGNORE_FILE" && -n "$(tail -c1 "$GIT_IGNORE_FILE")" ]]; then
+            echo >> "$GIT_IGNORE_FILE"
+        fi
+        echo '.DS_Store' >> "$GIT_IGNORE_FILE"
+        log_success "Set Git to ignore .DS_Store in all repositories"
+    fi
 
     log_info "Git configuration complete:"
     log_info "  👤 Global name: Joakim Tveter"
@@ -715,6 +805,7 @@ command_exists dotnet && echo "  .NET SDKs: $(dotnet --list-sdks | awk '{print $
 command_exists claude && echo "  Claude Code: $(claude --version)"
 
 # Summary: repeat any errors here so they aren't lost in the scrollback
+REACHED_SUMMARY=true  # tells on_exit the script ran to the end
 echo ""
 if (( ${#FAILURES[@]} > 0 )); then
     printf "%s\n" "${RED}❌ Setup finished with ${#FAILURES[@]} problem(s):${NC}"
@@ -725,7 +816,7 @@ if (( ${#FAILURES[@]} > 0 )); then
 else
     log_success "Setup complete! Your Mac is ready to go 🚀"
 fi
-log_info "Restart your terminal or run 'source ~/.zshrc' to ensure all changes take effect."
+log_info "Restart your terminal or run 'exec zsh -l' to ensure all changes take effect."
 log_warning "Some macOS settings (e.g. trackpad) require a logout or restart to take effect."
 log_warning "iTerm2: select 'MesloLGS Nerd Font' in Settings > Profiles > Text > Font so the agnoster prompt displays correctly."
 
