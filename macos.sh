@@ -574,6 +574,18 @@ fi
 export DOTNET_ROOT="$DOTNET_DIR"
 export PATH="$DOTNET_DIR:$DOTNET_DIR/tools:$PATH"
 
+# Set up zoxide (the 'z' command) in the shell. This is the last change to ~/.zshrc because
+# zoxide wants to be initialized at the end of the file. The check stops new shells from
+# printing an error if zoxide isn't installed, and returns 0 so agnoster doesn't show ✘.
+ZOXIDE_CONFIG='# zoxide (keep this at the end of the file)
+if command -v zoxide >/dev/null; then
+  eval "$(zoxide init zsh)"
+fi'
+if ! grep -q 'zoxide init' ~/.zshrc; then
+    printf "\n%s\n" "$ZOXIDE_CONFIG" >> ~/.zshrc
+    log_success "Added zoxide to ~/.zshrc"
+fi
+
 # Install Mac App Store apps using mas
 if command_exists mas; then
     log_info "Installing Mac App Store applications..."

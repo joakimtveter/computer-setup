@@ -8,7 +8,7 @@ Scripts to set up my computer.
 
 - Installs Homebrew, Oh My Zsh (agnoster theme) and the zsh-autosuggestions, zsh-syntax-highlighting and zsh-completions plugins
 - Installs NVM and the latest Node.js LTS, and updates Node.js when a newer LTS is out
-- Installs apps and CLI tools with Homebrew; work and personal laptops get different apps
+- Installs apps and CLI tools with Homebrew, and sets up zoxide (the `z` command) in the shell; work and personal laptops get different apps
 - Installs pnpm, Claude Code (personal only) and the .NET 8, 10 and 11 SDKs with their own installers
 - Installs Mac App Store apps with `mas`
 - Configures Git, creates `~/Code` and sets Dock, Finder and trackpad preferences
