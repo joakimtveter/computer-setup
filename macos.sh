@@ -694,6 +694,20 @@ if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
             log_error "Failed to install or update .NET SDK $channel${reason:+: $reason}"
         fi
     done
+
+    # dotnet-install updates the dotnet launcher with a plain cp, which rewrites the file in place.
+    # macOS caches a binary's code signature by file (inode), so once the old launcher has run, the
+    # kernel kills every launch of the new contents (exit 137). Replacing it with a fresh copy via
+    # mv gives it a new inode, which macOS checks from scratch. Done every run, so it also repairs
+    # a launcher broken by an earlier update.
+    if [[ -f "$DOTNET_DIR/dotnet" ]]; then
+        if cp -p "$DOTNET_DIR/dotnet" "$DOTNET_DIR/dotnet.new" && mv -f "$DOTNET_DIR/dotnet.new" "$DOTNET_DIR/dotnet"; then
+            log_success "Refreshed the dotnet launcher so macOS accepts its signature"
+        else
+            rm -f "$DOTNET_DIR/dotnet.new"
+            log_error "Failed to refresh the dotnet launcher — if dotnet is killed at launch, reinstall it"
+        fi
+    fi
 else
     log_error "Failed to download the .NET install script"
 fi
