@@ -502,10 +502,12 @@ done
 DOTNET_DIR="$HOME/.dotnet"
 dotnet_channels=("8.0" "10.0" "11.0")
 
-# Sorts version numbers numerically by their dot-separated parts, printing one per line
+# Sorts SDK versions oldest to newest, printing one per line. Releases (10.0.104) sort by their numbers.
+# Previews and RCs (11.0.100-rc.2.25502.107) sort by their build number (25502.107), not the preview/RC
+# number, which starts again at 1 for RCs: rc.1 is newer than preview.7.
 sort_versions() {
     (( $# )) || return 0
-    printf '%s\n' "$@" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n
+    printf '%s\n' "$@" | sort -t. -k1,1n -k2,2n -k3,3n -k5,5n -k6,6n
 }
 
 # Lists a channel's installed SDK versions, oldest to newest, one per line, e.g. "10.0.103" then "10.0.104".
