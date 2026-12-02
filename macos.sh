@@ -650,12 +650,33 @@ latest_dotnet_sdk() {
     print -r -- "${sdks[-1]}"
 }
 
+# Picks the reason out of what dotnet-install wrote to stderr: its last "Error:" line without the
+# "dotnet_install: Error: " prefix, or else its last line (e.g. a curl error). Empty if it wrote nothing.
+dotnet_install_error() {
+    local line last_line="" last_error=""
+    for line in "${(@f)1}"; do
+        [[ -n "$line" ]] || continue
+        last_line="$line"
+        if [[ "$line" == *"Error: "* ]]; then
+            last_error="${line#*Error: }"
+        fi
+    done
+    print -r -- "${last_error:-$last_line}"
+}
+
 if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
     for channel in "${dotnet_channels[@]}"; do
         log_info "Checking .NET SDK $channel for updates..."
         before="$(latest_dotnet_sdk "$channel")"
-        # stdout is silenced (progress chatter); errors still go to stderr
-        if bash -c "$DOTNET_INSTALLER" -- --channel "$channel" --install-dir "$DOTNET_DIR" --no-path >/dev/null; then
+        # stdout is silenced (progress chatter). stderr (errors) is captured, so the summary can say why
+        # it failed, and then shown as usual.
+        installer_failed=false
+        installer_errors="$(bash -c "$DOTNET_INSTALLER" -- --channel "$channel" --install-dir "$DOTNET_DIR" --no-path 2>&1 >/dev/null)" \
+            || installer_failed=true
+        if [[ -n "$installer_errors" ]]; then
+            print -r -- "$installer_errors" >&2
+        fi
+        if ! $installer_failed; then
             after="$(latest_dotnet_sdk "$channel")"
             if [[ -z "$before" ]]; then
                 log_success "Installed .NET SDK $after"
@@ -665,7 +686,8 @@ if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
                 log_success ".NET SDK $after is up to date"
             fi
         else
-            log_error "Failed to install or update .NET SDK $channel"
+            reason="$(dotnet_install_error "$installer_errors")"
+            log_error "Failed to install or update .NET SDK $channel${reason:+: $reason}"
         fi
     done
 else
