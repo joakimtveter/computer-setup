@@ -502,14 +502,29 @@ done
 DOTNET_DIR="$HOME/.dotnet"
 dotnet_channels=("8.0" "10.0" "11.0")
 
-# Lists a channel's installed SDK versions, oldest to newest, e.g. "10.0.103 10.0.104".
+# Sorts version numbers numerically by their dot-separated parts, printing one per line
+sort_versions() {
+    (( $# )) || return 0
+    printf '%s\n' "$@" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n
+}
+
+# Lists a channel's installed SDK versions, oldest to newest, one per line, e.g. "10.0.103" then "10.0.104".
 # Previews and RCs (e.g. 11.0.100-rc.2.25502.107) are listed before the releases: a numeric sort
 # alone puts them after 11.0.100, so they would be taken for the newest version.
-# Glob: <-> = any number, N = empty if no match, / = directories, n = numeric sort, :t = folder name only
 installed_dotnet_sdks() {
-    local prereleases=("$DOTNET_DIR"/sdk/${1%.0}.<->.<->-*(N/n:t))
-    local releases=("$DOTNET_DIR"/sdk/${1%.0}.<->.<->(N/n:t))
-    print -r -- $prereleases $releases
+    setopt local_options null_glob  # no SDKs installed → empty list instead of a "no matches found" error
+    local dir version prereleases=() releases=()
+    for dir in "$DOTNET_DIR/sdk/${1%.0}".*; do
+        [[ -d "$dir" ]] || continue
+        version="${dir##*/}"
+        if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            releases+=("$version")
+        elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+- ]]; then
+            prereleases+=("$version")
+        fi
+    done
+    sort_versions "${prereleases[@]}"
+    sort_versions "${releases[@]}"
 }
 
 # Prints the newest installed SDK version for a channel, e.g. "10.0.104" (empty if none)
