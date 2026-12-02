@@ -88,7 +88,17 @@ while true; do
     kill -0 "$$" || exit  # stop when the script is no longer running
 done 2>/dev/null &
 SUDO_KEEPALIVE_PID=$!
-trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null' EXIT
+
+# When the script exits, stop the sudo keep-alive. If a command failed and set -e stopped the script
+# before the summary at the end, say so, since that summary of problems isn't printed then.
+on_exit() {
+    local exit_code=$?
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    if (( exit_code != 0 )) && [[ "$REACHED_SUMMARY" != true ]]; then
+        printf "%s\n" "${RED}❌ Setup stopped early because of the error above — fix it and run the script again; steps that already succeeded are skipped.${NC}"
+    fi
+}
+trap on_exit EXIT
 
 command_exists() {
     command -v "$1" >/dev/null 2>&1
@@ -750,6 +760,7 @@ command_exists dotnet && echo "  .NET SDKs: $(dotnet --list-sdks | awk '{print $
 command_exists claude && echo "  Claude Code: $(claude --version)"
 
 # Summary: repeat any errors here so they aren't lost in the scrollback
+REACHED_SUMMARY=true  # tells on_exit the script ran to the end
 echo ""
 if (( ${#FAILURES[@]} > 0 )); then
     printf "%s\n" "${RED}❌ Setup finished with ${#FAILURES[@]} problem(s):${NC}"
