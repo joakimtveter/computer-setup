@@ -365,9 +365,14 @@ else
 fi
 
 # Prints the .app bundles a cask installs, one per line, e.g. "Google Chrome.app"
-# (nothing for casks that use a .pkg or installer, like the Microsoft apps, or if brew info fails)
+# (nothing for casks that use a .pkg or installer, like the Microsoft apps, or if brew info fails).
+# Reads brew's JSON output, because its text output changes between Homebrew versions, with the jq
+# that comes with macOS (Homebrew's jq is installed further down). Apps a cask renames with
+# target: are printed under their installed name.
 cask_app_bundles() {
-    brew info --cask "$1" 2>/dev/null | sed -n 's/ (App)$//p' || true
+    brew info --json=v2 --cask "$1" 2>/dev/null \
+        | /usr/bin/jq -r '.casks[].artifacts[] | .app? // empty | (.[1].target? // .[0])' 2>/dev/null \
+        || true
 }
 
 # Install each cask app
