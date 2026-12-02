@@ -388,6 +388,9 @@ fi
 ### --- Install Apps via Homebrew ---
 log_info "Installing applications with Homebrew..."
 
+# Homebrew 7 asks for confirmation before installing or upgrading by default, which would stop the script
+export HOMEBREW_NO_ASK=1
+
 # Update Homebrew first (a fresh install is already up to date)
 if [[ "$BREW_FRESH_INSTALL" == false ]]; then
     brew update || log_warning "Failed to update Homebrew"
