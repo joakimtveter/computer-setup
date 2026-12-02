@@ -416,7 +416,7 @@ cask_apps=(
     "spotify"
     "syntax-highlight"
     "thaw"
-    "vivaldi"
+    # "vivaldi"
     "vorssaint"
     "webstorm"
 )
