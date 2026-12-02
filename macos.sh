@@ -923,6 +923,7 @@ else
 fi
 log_info "Restart your terminal or run 'exec zsh -l' to ensure all changes take effect."
 log_warning "Some macOS settings (e.g. trackpad) require a logout or restart to take effect."
+log_warning "Quick Look: launch QLMarkdown and Syntax Highlight once each to complete their setup."
 log_warning "iTerm2: select 'MesloLGS Nerd Font' in Settings > Profiles > Text > Font so the agnoster prompt displays correctly."
 
 # Exit with 1 if anything failed, so callers can tell the run wasn't clean

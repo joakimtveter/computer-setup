@@ -36,7 +36,7 @@ zsh macos.sh --work
 
 ### After the script
 
-1. Launch QLMarkdown once to complete its Quick Look setup
-2. In iTerm2, select **MesloLGS Nerd Font** in Settings > Profiles > Text > Font so the agnoster prompt displays correctly
-3. Hide Recents, hard disks, Shared and Trash in Finder > Settings > Sidebar
+1. Launch QLMarkdown and Syntax Highlight once each to complete their Quick Look setup
+2. In iTerm2, select **MesloLGS Nerd Font** in `Settings > Profiles > Text > Font` so the agnoster prompt displays correctly
+3. Hide Recents, hard disks, Shared and Trash in `Finder > Settings > Sidebar`
 4. Restart the Mac so all settings take effect
