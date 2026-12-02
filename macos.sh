@@ -30,6 +30,18 @@ if [[ "$MACOS_VERSION" -lt 26 ]]; then
     log_error "This script requires macOS 26 or newer. You are running macOS $MACOS_VERSION."
     exit 1
 fi
+
+# Apple Silicon only. hw.optional.arm64 is 1 on Apple Silicon even when the terminal runs under
+# Rosetta, where uname -m says x86_64; on Intel Macs it is 0 or missing.
+if [[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != "1" ]]; then
+    log_error "This script requires an Apple Silicon Mac. Intel Macs are not supported."
+    exit 1
+fi
+# Under Rosetta, Homebrew and the other installers would set up Intel versions in the wrong places
+if [[ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" == "1" ]]; then
+    log_error "This terminal is running under Rosetta. Turn off 'Open using Rosetta' for it and run the script again."
+    exit 1
+fi
 log_info "Starting macOS setup..."
 
 # Setup type: given as --personal or --work (handy when running the script again), or asked for
@@ -139,17 +151,14 @@ safe_source() {
     fi
 }
 
-# Prints the brew binary's path (Apple Silicon: /opt/homebrew, Intel: /usr/local), or nothing if it isn't installed.
-# Checks the install locations rather than PATH: after a fresh install, brew is only on PATH in new login shells,
+# Prints the brew binary's path (/opt/homebrew on Apple Silicon), or nothing if it isn't installed.
+# Checks the install location rather than PATH: after a fresh install, brew is only on PATH in new login shells,
 # so a re-run from the same terminal would otherwise run the Homebrew installer again.
+# An Intel Homebrew in /usr/local (installed under Rosetta) is ignored, so the native one gets installed.
 find_brew() {
-    local candidate
-    for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
-        if [[ -x "$candidate" ]]; then
-            print -r -- "$candidate"
-            return 0
-        fi
-    done
+    if [[ -x /opt/homebrew/bin/brew ]]; then
+        print -r -- /opt/homebrew/bin/brew
+    fi
     return 0
 }
 
