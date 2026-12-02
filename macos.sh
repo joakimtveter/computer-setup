@@ -168,7 +168,7 @@ else
 fi
 
 # Install zsh plugins via OMZ custom dir (idempotent — runs on every invocation)
-ZSH_CUSTOM_DIR="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}"
+ZSH_CUSTOM_DIR="${ZSH_CUSTOM:-${ZSH:-$HOME/.oh-my-zsh}/custom}"
 for plugin in zsh-syntax-highlighting zsh-autosuggestions zsh-completions; do
     if [[ -d "$ZSH_CUSTOM_DIR/plugins/$plugin" ]]; then
         log_success "zsh plugin already installed: $plugin"
@@ -739,7 +739,7 @@ if (( ${#FAILURES[@]} > 0 )); then
 else
     log_success "Setup complete! Your Mac is ready to go 🚀"
 fi
-log_info "Restart your terminal or run 'source ~/.zshrc' to ensure all changes take effect."
+log_info "Restart your terminal or run 'exec zsh -l' to ensure all changes take effect."
 log_warning "Some macOS settings (e.g. trackpad) require a logout or restart to take effect."
 log_warning "iTerm2: select 'MesloLGS Nerd Font' in Settings > Profiles > Text > Font so the agnoster prompt displays correctly."
 
