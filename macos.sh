@@ -1,4 +1,7 @@
 #!/usr/bin/env zsh
+# shellcheck disable=SC2296
+# ShellCheck doesn't support zsh and reads this script as bash, so it reports zsh's parameter
+# expansion flags, like ${(f)...} and ${(j:, :)...}, as errors. The directive above turns that check off.
 set -e           # Exit immediately if a command fails
 set -o pipefail  # Fail a pipeline if any command in it fails
 
@@ -29,18 +32,30 @@ if [[ "$MACOS_VERSION" -lt 26 ]]; then
 fi
 log_info "Starting macOS setup..."
 
-# Prompt for setup type
-echo ""
-printf "%s\n" "${BLUE}ℹ️  Is this a work or personal laptop?${NC}"
-echo "  1) Personal"
-echo "  2) Work"
+# Setup type: given as --personal or --work (handy when running the script again), or asked for
 SETUP_TYPE=""
-while [[ "$SETUP_TYPE" != [12] ]]; do
-    read -r "SETUP_TYPE?Choose [1/2]: "
-    if [[ "$SETUP_TYPE" != [12] ]]; then
-        log_warning "Please enter 1 for Personal or 2 for Work."
-    fi
-done
+case "${1:-}" in
+    --personal) SETUP_TYPE=1 ;;
+    --work)     SETUP_TYPE=2 ;;
+    "")         ;;
+    *)
+        log_error "Unknown option: $1 (use --personal or --work)"
+        exit 1
+        ;;
+esac
+
+if [[ -z "$SETUP_TYPE" ]]; then
+    echo ""
+    printf "%s\n" "${BLUE}ℹ️  Is this a work or personal laptop?${NC}"
+    echo "  1) Personal"
+    echo "  2) Work"
+    while [[ "$SETUP_TYPE" != [12] ]]; do
+        read -r "SETUP_TYPE?Choose [1/2]: "
+        if [[ "$SETUP_TYPE" != [12] ]]; then
+            log_warning "Please enter 1 for Personal or 2 for Work."
+        fi
+    done
+fi
 echo ""
 
 IS_WORK=false
@@ -52,13 +67,24 @@ else
 fi
 echo ""
 
-# Email for Git: personal laptops default to the personal address, work laptops must enter one
-if [[ "$IS_WORK" == true ]]; then
+# Email for Git: defaults to the one Git already uses (when the script is run again), otherwise to the
+# personal address on personal laptops; on a new work laptop one must be entered.
+# git is only run when the Command Line Tools are installed: before that, /usr/bin/git opens their install dialog.
+CURRENT_GIT_EMAIL=""
+if xcode-select -p &>/dev/null; then
+    CURRENT_GIT_EMAIL="$(git config --global user.email || true)"
+fi
+if [[ -n "$CURRENT_GIT_EMAIL" ]]; then
+    DEFAULT_EMAIL="$CURRENT_GIT_EMAIL"
+elif [[ "$IS_WORK" == true ]]; then
     DEFAULT_EMAIL=""
-    EMAIL_PROMPT="Please enter your work email address:"
 else
     DEFAULT_EMAIL="joakim@tveter.net"
-    EMAIL_PROMPT="Please enter your email address (default: $DEFAULT_EMAIL):"
+fi
+if [[ -n "$DEFAULT_EMAIL" ]]; then
+    EMAIL_PROMPT="Please enter your email address for Git (default: $DEFAULT_EMAIL):"
+else
+    EMAIL_PROMPT="Please enter your work email address for Git:"
 fi
 
 USER_EMAIL=""
@@ -331,6 +357,9 @@ if type nvm &>/dev/null; then
         fi
     elif [[ "$current_node" == "$latest_lts" ]]; then
         log_success "Node.js $current_node is up to date"
+    elif [[ "$current_node" == v* ]] && is-at-least "${latest_lts#v}" "${current_node#v}"; then
+        # The default was switched to a newer, non-LTS release (e.g. v25 while the LTS is v24): keep it
+        log_success "Node.js $current_node is newer than the latest LTS ($latest_lts) — keeping it"
     else
         reinstall_args=()
         if [[ "$current_node" == v* ]]; then
@@ -409,14 +438,27 @@ else
     )
 fi
 
-# Prints the .app bundles a cask installs, one per line, e.g. "Google Chrome.app"
-# (nothing for casks that use a .pkg or installer, like the Microsoft apps, or if brew info fails).
-# Reads brew's JSON output, because its text output changes between Homebrew versions, with the jq
-# that comes with macOS (Homebrew's jq is installed further down). Apps a cask renames with
-# target: are printed under their installed name.
-cask_app_bundles() {
+# Casks installed from a .pkg (like the Microsoft apps) don't name their app in brew's JSON,
+# so their apps are listed here. Keep this in sync when adding a .pkg cask to cask_apps.
+typeset -A pkg_cask_apps=(
+    microsoft-outlook    "Microsoft Outlook.app"
+    microsoft-powerpoint "Microsoft PowerPoint.app"
+    microsoft-teams      "Microsoft Teams.app"
+    microsoft-word       "Microsoft Word.app"
+    onedrive             "OneDrive.app"
+)
+
+# Prints where a cask installs its apps, one path per line, e.g. "/Applications/Google Chrome.app"
+# (nothing if brew info fails). Reads brew's JSON output, because its text output changes between
+# Homebrew versions, with the jq that comes with macOS (Homebrew's jq is installed further down).
+# .target is the installed path, which is also right for apps a cask renames.
+cask_app_paths() {
+    if [[ -n "${pkg_cask_apps[$1]:-}" ]]; then
+        print -r -- "/Applications/${pkg_cask_apps[$1]}"
+        return 0
+    fi
     brew info --json=v2 --cask "$1" 2>/dev/null \
-        | /usr/bin/jq -r '.casks[].artifacts[] | .app? // empty | (.[1].target? // .[0])' 2>/dev/null \
+        | /usr/bin/jq -r '.casks[].artifacts[] | select(has("app")) | .target // ("/Applications/" + .app[0])' 2>/dev/null \
         || true
 }
 
@@ -428,16 +470,17 @@ for app in "${cask_apps[@]}"; do
     fi
 
     # An app installed outside Homebrew (by hand, or by IT on a work laptop) makes the install fail with
-    # "It seems there is already an App at ...", so skip it instead of reporting a failure on every run
-    existing_bundle=""
-    for bundle in ${(f)"$(cask_app_bundles "$app")"}; do
-        if [[ -n "$bundle" && -e "/Applications/$bundle" ]]; then
-            existing_bundle="$bundle"
+    # "It seems there is already an App at ...", so skip it instead of reporting a failure on every run.
+    # .pkg casks would install over it instead, replacing IT's copy, so skip those too.
+    existing_app=""
+    for app_path in ${(f)"$(cask_app_paths "$app")"}; do
+        if [[ -n "$app_path" && -e "$app_path" ]]; then
+            existing_app="$app_path"
             break
         fi
     done
-    if [[ -n "$existing_bundle" ]]; then
-        log_warning "$app is already in /Applications/$existing_bundle but wasn't installed with Homebrew — skipping"
+    if [[ -n "$existing_app" ]]; then
+        log_warning "$app is already at $existing_app but wasn't installed with Homebrew — skipping"
         log_warning "  Delete the app and run the script again if you want Homebrew to install and update it"
         continue
     fi
@@ -511,8 +554,10 @@ done
 log_info "Installing applications with curl..."
 
 # The installers below add their bin directories to ~/.zshrc, which this script doesn't load,
-# so add them here to detect existing installs and report versions at the end
-export PATH="$HOME/.local/bin:$HOME/Library/pnpm/bin:$PATH"
+# so add them here to detect existing installs and report versions at the end.
+# PNPM_HOME is also set in ~/.zshrc; 'pnpm self-update' needs it to find the install.
+export PNPM_HOME="${PNPM_HOME:-$HOME/Library/pnpm}"
+export PATH="$HOME/.local/bin:$PNPM_HOME/bin:$PATH"
 
 # Apps installed via their own curl-based installers (format: "command_name:install_command")
 # Common apps for both setups
@@ -531,12 +576,32 @@ else
     )
 fi
 
+# Commands that update an already installed app from the list above, since running its installer
+# again doesn't. Apps not listed here (like Claude Code) update themselves.
+typeset -A curl_app_updates=(
+    pnpm "pnpm self-update"
+)
+
 for entry in "${curl_apps[@]}"; do
     app_name="${entry%%:*}"
     install_cmd="${entry#*:}"
+    update_cmd="${curl_app_updates[$app_name]:-}"
 
-    if command_exists "$app_name"; then
+    if command_exists "$app_name" && [[ -z "$update_cmd" ]]; then
         log_success "$app_name is already available"
+    elif command_exists "$app_name"; then
+        log_info "Checking $app_name for updates..."
+        old_version="$("$app_name" --version 2>/dev/null || true)"
+        if eval "$update_cmd"; then
+            new_version="$("$app_name" --version 2>/dev/null || true)"
+            if [[ "$old_version" != "$new_version" ]]; then
+                log_success "Updated $app_name $old_version → $new_version"
+            else
+                log_success "$app_name $new_version is up to date"
+            fi
+        else
+            log_error "Failed to update $app_name — keeping $app_name $old_version"
+        fi
     else
         log_info "Installing $app_name..."
         if eval "$install_cmd"; then
