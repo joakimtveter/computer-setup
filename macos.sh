@@ -177,14 +177,22 @@ else
     log_success "Oh My Zsh installation complete."
 fi
 
-# Install zsh plugins via OMZ custom dir (idempotent — runs on every invocation)
+# Install zsh plugins in the OMZ custom dir, or update them if they're already there
+# (Oh My Zsh's own updates don't cover custom plugins)
 ZSH_CUSTOM_DIR="${ZSH_CUSTOM:-${ZSH:-$HOME/.oh-my-zsh}/custom}"
 for plugin in zsh-syntax-highlighting zsh-autosuggestions zsh-completions; do
-    if [[ -d "$ZSH_CUSTOM_DIR/plugins/$plugin" ]]; then
-        log_success "zsh plugin already installed: $plugin"
+    plugin_dir="$ZSH_CUSTOM_DIR/plugins/$plugin"
+    if [[ -d "$plugin_dir/.git" ]]; then
+        if git -C "$plugin_dir" pull --ff-only --quiet; then
+            log_success "zsh plugin up to date: $plugin"
+        else
+            log_error "Failed to update zsh plugin: $plugin"
+        fi
+    elif [[ -d "$plugin_dir" ]]; then
+        log_success "zsh plugin already installed (not a Git clone, so it isn't updated): $plugin"
     else
         log_info "Installing zsh plugin: $plugin..."
-        if git clone --depth 1 "https://github.com/zsh-users/$plugin" "$ZSH_CUSTOM_DIR/plugins/$plugin"; then
+        if git clone --depth 1 "https://github.com/zsh-users/$plugin" "$plugin_dir"; then
             log_success "Installed zsh plugin: $plugin"
         else
             log_error "Failed to install zsh plugin: $plugin"
@@ -225,17 +233,44 @@ $ZSH_COMPLETIONS_FPATH
 fi
 
 # Install NVM + Node.js
-if [[ -d "$HOME/.nvm" ]]; then
-    log_success "NVM is already installed."
+NVM_VERSION="0.41.0"  # pinned for reproducibility; running the script again updates older installs to it
+
+# Prints the installed NVM version, e.g. "0.40.8", or nothing if NVM isn't installed.
+# Loads nvm.sh in a subshell with --no-use, so it doesn't switch Node.js versions.
+installed_nvm_version() {
+    [[ -s "$HOME/.nvm/nvm.sh" ]] || return 0
+    (
+        set +e  # nvm.sh isn't safe to source with set -e
+        export NVM_DIR="$HOME/.nvm"
+        source "$NVM_DIR/nvm.sh" --no-use >/dev/null 2>&1
+        nvm --version 2>/dev/null
+    ) || true
+}
+
+autoload -Uz is-at-least
+current_nvm="$(installed_nvm_version)"
+if [[ -n "$current_nvm" ]] && is-at-least "$NVM_VERSION" "$current_nvm"; then
+    log_success "NVM $current_nvm is already installed."
 else
-    log_info "Installing NVM..."
-    # Install specific version for reproducibility.
+    if [[ -n "$current_nvm" ]]; then
+        log_info "Updating NVM $current_nvm → $NVM_VERSION..."
+    else
+        log_info "Installing NVM $NVM_VERSION..."
+    fi
     # PROFILE=/dev/null stops the installer from editing ~/.zshrc; the config is added below.
-    if ! curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh | PROFILE=/dev/null bash; then
+    # Run on an existing ~/.nvm, the installer updates it in place.
+    if curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/v$NVM_VERSION/install.sh" | PROFILE=/dev/null bash; then
+        if [[ -n "$current_nvm" ]]; then
+            log_success "Updated NVM $current_nvm → $NVM_VERSION"
+        else
+            log_success "Installed NVM $NVM_VERSION"
+        fi
+    elif [[ -n "$current_nvm" ]]; then
+        log_error "Failed to update NVM to $NVM_VERSION — keeping NVM $current_nvm"
+    else
         log_error "Failed to install NVM"
         exit 1
     fi
-    log_success "NVM installation complete."
 fi
 
 # Ensure NVM is loaded in shell config
@@ -630,6 +665,16 @@ if command_exists mas; then
     done
 else
     log_warning "mas not available — skipping Mac App Store installations"
+fi
+
+# Upgrade everything installed with Homebrew, including packages this script didn't install.
+# Newer Homebrew versions also upgrade apps that update themselves (like Chrome);
+# HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS leaves those to their own updaters.
+log_info "Upgrading Homebrew packages..."
+if HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1 brew upgrade; then
+    log_success "Homebrew packages are up to date"
+else
+    log_error "Failed to upgrade some Homebrew packages — run 'brew upgrade' to see which"
 fi
 
 # Remove Homebrew's downloaded installers and old versions now that everything is installed

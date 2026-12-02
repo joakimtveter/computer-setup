@@ -13,7 +13,7 @@ Scripts to set up my computer.
 - Installs Mac App Store apps with `mas`
 - Configures Git, creates `~/Code` and sets Dock, Finder and trackpad preferences
 
-The script can be run again: steps that are already done are skipped, and Node.js and the .NET SDKs are updated to their latest versions. Any errors are listed again at the end of the run.
+The script can be run again: steps that are already done are skipped, and Homebrew packages, the zsh plugins, Node.js and the .NET SDKs are updated to their latest versions. NVM is updated to the version pinned in the script. Any errors are listed again at the end of the run.
 
 ### Before you start
 
