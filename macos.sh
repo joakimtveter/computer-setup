@@ -650,6 +650,22 @@ if command_exists git; then
     git config --global push.autoSetupRemote true
     log_success "Set first push of a new branch to set its upstream automatically"
 
+    # Ignore Finder's .DS_Store files in every repository. Git reads ~/.config/git/ignore
+    # automatically, unless core.excludesFile points to another file.
+    GIT_IGNORE_FILE="$(git config --global --type=path --get core.excludesFile || true)"
+    GIT_IGNORE_FILE="${GIT_IGNORE_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore}"
+    if grep -qxF '.DS_Store' "$GIT_IGNORE_FILE" 2>/dev/null; then
+        log_success ".DS_Store is already ignored in all Git repositories"
+    else
+        mkdir -p "${GIT_IGNORE_FILE:h}"
+        # Start on a new line if the file doesn't end with one
+        if [[ -s "$GIT_IGNORE_FILE" && -n "$(tail -c1 "$GIT_IGNORE_FILE")" ]]; then
+            echo >> "$GIT_IGNORE_FILE"
+        fi
+        echo '.DS_Store' >> "$GIT_IGNORE_FILE"
+        log_success "Set Git to ignore .DS_Store in all repositories"
+    fi
+
     log_info "Git configuration complete:"
     log_info "  👤 Global name: Joakim Tveter"
     log_info "  📧 Email: $USER_EMAIL"
