@@ -672,9 +672,10 @@ if DOTNET_INSTALLER="$(curl -fsSL https://dot.net/v1/dotnet-install.sh)"; then
         log_info "Checking .NET SDK $channel for updates..."
         before="$(latest_dotnet_sdk "$channel")"
         # stdout is silenced (progress chatter). stderr (errors) is captured, so the summary can say why
-        # it failed, and then shown as usual.
+        # it failed, and then shown as usual. The word after the script becomes its $0, which it passes
+        # to basename: it must be a name (not "--", which makes basename fail and the installer exit).
         installer_failed=false
-        installer_errors="$(bash -c "$DOTNET_INSTALLER" -- --channel "$channel" --install-dir "$DOTNET_DIR" --no-path 2>&1 >/dev/null)" \
+        installer_errors="$(bash -c "$DOTNET_INSTALLER" dotnet-install.sh --channel "$channel" --install-dir "$DOTNET_DIR" --no-path 2>&1 >/dev/null)" \
             || installer_failed=true
         if [[ -n "$installer_errors" ]]; then
             print -r -- "$installer_errors" >&2
